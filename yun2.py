@@ -13,20 +13,22 @@ from statsmodels.tsa.seasonal import STL
 from scipy.stats import shapiro
 import os
 import matplotlib
+
 matplotlib.use('Agg')  # 非交互式后端，防止绘图阻塞
 import matplotlib.pyplot as plt
 from tqdm import tqdm
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # === 核心配置 (已根据您的环境预设) ===
-INPUT_PARQUET = "data.parquet"          # 输入文件名
+INPUT_PARQUET = "data.parquet"  # 输入文件名
 OUTPUT_CSV = "/root/output/seasonal_features.csv"  # 输出文件路径
-PLOT_ROAD_ID = None                     # 绘图道路ID (None=第一条)
-N_JOBS = 2                              # 线程数 (匹配2核CPU)
-MAX_POINTS_PER_ROAD = 20000             # 每条道路最大数据点数 (防OOM)
+PLOT_ROAD_ID = None  # 绘图道路ID (None=第一条)
+N_JOBS = 2  # 线程数 (匹配2核CPU)
+MAX_POINTS_PER_ROAD = 20000  # 每条道路最大数据点数 (防OOM)
 
 # 创建输出目录
 os.makedirs("/root/output", exist_ok=True)
+
 
 def compute_seasonal_stability(seasonal, period):
     """计算季节性稳定性"""
@@ -42,6 +44,7 @@ def compute_seasonal_stability(seasonal, period):
     stability = 1 - (mean_std_across / total_std)
     return max(0.0, min(1.0, stability))
 
+
 def autocorr_numpy(x, lag=1):
     """纯 NumPy 实现自相关"""
     if len(x) <= lag:
@@ -54,6 +57,7 @@ def autocorr_numpy(x, lag=1):
     x_centered = x - mean
     numerator = np.dot(x_centered[:-lag], x_centered[lag:])
     return numerator / (var * (len(x) - lag))
+
 
 def process_single_road(args):
     """处理单条道路（用于多线程）"""
@@ -85,7 +89,7 @@ def process_single_road(args):
             return None
 
         # ===== 趋势特征 =====
-        T_clean = T[～np.isnan(T)]
+        T_clean = T[~np.isnan(T)]
         if len(T_clean) < 2:
             slope, trend_type = 0.0, "平稳"
         else:
@@ -97,7 +101,7 @@ def process_single_road(args):
                 trend_type = "下降"
             else:
                 trend_type = "平稳"
-        T_strength = np.std(T[～np.isnan(T)]) / std_V
+        T_strength = np.std(T[~np.isnan(T)]) / std_V
 
         # ===== 季节性特征 =====
         S_strength = np.std(S) / std_V
@@ -106,7 +110,7 @@ def process_single_road(args):
         S_stability = compute_seasonal_stability(S, 720)
 
         # ===== 残差特征 =====
-        R_clean = R[～np.isnan(R)]
+        R_clean = R[~np.isnan(R)]
         R_strength = np.std(R_clean) / std_V if len(R_clean) > 0 else 0.0
         R_acf1 = autocorr_numpy(R_clean, lag=1) if len(R_clean) > 1 else 0.0
         R_sample = R_clean[:5000] if len(R_clean) > 5000 else R_clean
@@ -131,10 +135,11 @@ def process_single_road(args):
         print(f"❌ Road ID {lid} 处理失败: {str(e)}")
         return None
 
+
 def main():
     print("✅ 开始执行云环境任务...")
     print(f"📂 正在加载数据: {INPUT_PARQUET}")
-    
+
     df = pd.read_parquet(INPUT_PARQUET)
     df['start_time'] = pd.to_datetime(df['time_interval'].str[1:20])
     df['travel_time'] = df['travel_time'].astype(np.float32)
@@ -158,7 +163,7 @@ def main():
         feature_df = pd.DataFrame(all_features)
         feature_df.to_csv(OUTPUT_CSV, sep=';', index=False, float_format='%.6f')
         print(f"\n🎉 特征已成功保存至: {OUTPUT_CSV}")
-        
+
         # --- 非阻塞式绘图 ---
         first_lid = all_features[0]['Road ID']
         mask = df['link_ID'] == first_lid
@@ -166,7 +171,7 @@ def main():
         sample_group = sample_group.tail(15000).astype(np.float32)
         stl = STL(sample_group, period=720, robust=True, seasonal=13, trend=None)
         result = stl.fit()
-        
+
         fig, axes = plt.subplots(4, 1, figsize=(14, 10), sharex=True)
         axes[0].plot(sample_group.index, sample_group.values, color='black', linewidth=0.8)
         axes[0].set_ylabel('Travel Time')
@@ -187,6 +192,7 @@ def main():
         print(f"📊 分解图已保存: {plot_path}")
     else:
         print("\n⚠️ 未提取到任何有效特征")
+
 
 if __name__ == "__main__":
     main()
